@@ -1,0 +1,30 @@
+# ─────────────────────────────────────────────────────────────────────
+# Deployment dependency set (server-only) — used by user_data.sh.tpl and
+# .github/workflows/deploy.yml. Deliberately kept OUT of the app source.
+#
+# Why this file exists instead of `pip install -r requirements.txt`:
+#
+#   1. requirements.txt pins `sherpa-onnx>=1.123.10`, which does not exist.
+#      The highest published version is 1.13.4 (both on PyPI and on the
+#      k2-fsa wheel index), and under PEP 440 `1.123.10 > 1.13.4` because
+#      123 > 13 — so the constraint is unsatisfiable and pip errors out.
+#      Pinned to the newest real release below.
+#
+#   2. requirements.txt pins `sounddevice==0.5.5`, which is the microphone
+#      capture path used only by main.py (the CLI app). server.py and
+#      scheduler.py never import it (scheduler.py:186 documents this
+#      explicitly as "safe on a headless server"). Dropping it avoids
+#      needing PortAudio on a box that has no audio device.
+# ─────────────────────────────────────────────────────────────────────
+
+# --- core inference (from requirements.txt) ---
+numpy>=1.24
+sherpa-onnx==1.13.4
+
+# --- serving layer (from requirements-server.txt) ---
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+prometheus-client>=0.20
+soundfile>=0.12
+scipy>=1.10

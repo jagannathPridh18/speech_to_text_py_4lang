@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch: {}
+
+jobs:
+  python:
+    name: Lint, compile & import-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # Matches the runtime: Ubuntu 24.04 AMI ships Python 3.12, and the repo
+      # declares requires-python >= 3.10.
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install ruff
+        run: pip install ruff
+
+      - name: Ruff lint
+        run: ruff check . --exclude app
+        continue-on-error: true
+
+      - name: Byte-compile sources
+        run: python -m compileall -q config.py scheduler.py server.py streaming_recognize.py wave_reader.py
+
+      - name: Install serving dependencies
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y libsndfile1
+          pip install -r deploy/requirements-deploy.txt
+
+      # Guards the failure mode this deployment actually hit: the serving path
+      # must import with no audio device and no sounddevice installed.
+      - name: Headless import check (no sounddevice, no mic)
+        run: python -c "import server, scheduler; print('serving layer imports OK')"
+
+  terraform:
+    name: Terraform validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Format check
+        run: terraform -chdir=terraform fmt -check -recursive
+
+      - name: Init (no backend)
+        run: terraform -chdir=terraform init -backend=false
+
+      - name: Validate
+        run: terraform -chdir=terraform validate

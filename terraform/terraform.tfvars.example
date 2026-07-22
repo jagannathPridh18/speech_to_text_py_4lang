@@ -1,0 +1,16 @@
+# Copy to terraform.tfvars and adjust. All values have sane defaults in
+# variables.tf — override only what you need.
+
+region        = "ap-south-1"
+project_name  = "speech-to-text-4lang"
+instance_type = "c7i.2xlarge"
+domain        = "speechtotext.chatbucket.chat"
+acme_email    = "udathak@gmail.com"
+
+# Lock SSH down to your own address for production.
+# ssh_allowed_cidr = "203.0.113.7/32"
+
+# Preload fewer languages to fit a smaller box (each preloaded model costs
+# one worker thread x s2t_num_threads vCPU at peak).
+# s2t_preload     = "english,hindi"
+# instance_type   = "c7i.xlarge"

@@ -1,0 +1,120 @@
+name: Deploy
+
+# Ships the checked-out code to the running EC2 instance and restarts the
+# service. Infrastructure itself is managed by Terraform (see terraform/).
+#
+# The instance holds NO GitHub credential — the source repo is private and the
+# deploy account cannot register a deploy key. So the runner (which is already
+# authenticated for this repo) packages the tree and pushes it over SSH,
+# rather than the box pulling from git.
+#
+# Required GitHub repository secrets:
+#   EC2_HOST     Elastic IP of the instance   (terraform output public_ip)
+#   EC2_SSH_KEY  Contents of the private key  (terraform output private_key_path)
+#   EC2_USER     SSH user (optional, defaults to "ubuntu")
+#
+# Optional repository variable:
+#   APP_DIR      App directory on the host (defaults to /opt/speech-to-text-4lang)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  APP_DIR: /opt/speech-to-text-4lang
+  APP_PORT: "8000"
+
+jobs:
+  deploy:
+    name: Deploy to EC2
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Package application
+        run: |
+          set -euo pipefail
+          tar --exclude='.git' \
+              --exclude='terraform/.terraform' \
+              --exclude='terraform/*.tfstate*' \
+              --exclude='terraform/*.pem' \
+              -czf /tmp/app.tar.gz .
+          ls -lh /tmp/app.tar.gz
+
+      - name: Copy artifact to instance
+        uses: appleboy/scp-action@v0.1.7
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER || 'ubuntu' }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          source: /tmp/app.tar.gz
+          target: /tmp
+          strip_components: 1
+
+      - name: Unpack, restart & health-check (auto-rollback on failure)
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USER || 'ubuntu' }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          command_timeout: 30m
+          envs: APP_DIR,APP_PORT
+          script: |
+            set -euo pipefail
+            APP_DIR="${APP_DIR:-/opt/speech-to-text-4lang}"
+            REPO_DIR="$APP_DIR/repo"
+            VENV_DIR="$APP_DIR/venv"
+            SERVICE="$(basename "$APP_DIR").service"
+            PORT="${APP_PORT:-8000}"
+
+            echo "==> Snapshotting current release for rollback"
+            sudo rm -rf "$APP_DIR/repo.prev"
+            sudo cp -a "$REPO_DIR" "$APP_DIR/repo.prev"
+
+            echo "==> Unpacking new release"
+            sudo rm -rf "$APP_DIR/repo.new"
+            sudo mkdir -p "$APP_DIR/repo.new"
+            sudo tar -xzf /tmp/app.tar.gz -C "$APP_DIR/repo.new"
+            sudo rm -rf "$REPO_DIR"
+            sudo mv "$APP_DIR/repo.new" "$REPO_DIR"
+            sudo chown -R ubuntu:ubuntu "$REPO_DIR"
+            rm -f /tmp/app.tar.gz
+
+            echo "==> Syncing dependencies"
+            # deploy/requirements-deploy.txt, not requirements.txt — see that
+            # file's header for why the app's own pins do not resolve.
+            "$VENV_DIR/bin/pip" install -r "$REPO_DIR/deploy/requirements-deploy.txt"
+
+            echo "==> Restarting $SERVICE"
+            sudo systemctl restart "$SERVICE"
+
+            echo "==> Waiting for health"
+            healthy=0
+            for i in $(seq 1 60); do
+              if curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1; then
+                healthy=1
+                break
+              fi
+              echo "  ...models still preloading ($i)"
+              sleep 10
+            done
+
+            if [ "$healthy" -ne 1 ]; then
+              echo "::error::Health check failed - rolling back" >&2
+              sudo rm -rf "$REPO_DIR"
+              sudo mv "$APP_DIR/repo.prev" "$REPO_DIR"
+              "$VENV_DIR/bin/pip" install -r "$REPO_DIR/deploy/requirements-deploy.txt" || true
+              sudo systemctl restart "$SERVICE"
+              exit 1
+            fi
+
+            echo "==> Loaded models:"
+            curl -fsS "http://127.0.0.1:$PORT/models"
+            echo
+            sudo rm -rf "$APP_DIR/repo.prev"
+            echo "Deployment healthy."

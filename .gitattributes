@@ -1,0 +1,10 @@
+# Shell scripts and the Terraform bootstrap template MUST keep LF endings.
+# Checked out on Windows with core.autocrlf=true they would otherwise gain CRLF,
+# and user_data.sh.tpl is rendered verbatim into EC2 user-data — a CRLF shebang
+# line makes the kernel fail to exec the interpreter and the instance boots
+# with no application on it.
+*.sh        text eol=lf
+*.sh.tpl    text eol=lf
+*.tf        text eol=lf
+*.yml       text eol=lf
+*.txt       text eol=lf
