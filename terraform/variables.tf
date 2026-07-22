@@ -104,6 +104,32 @@ variable "app_port" {
   default     = 8000
 }
 
+variable "use_spot" {
+  description = <<-EOT
+    Launch on Spot capacity instead of On-Demand.
+
+    Needed today because ap-south-1 On-Demand Standard vCPU is exhausted
+    (quota 16, 18 already in use), while the Spot bucket is a SEPARATE quota
+    (L-34B43A08 = 32, only 2 used). Spot also runs ~64% cheaper.
+
+    Paired with instance_interruption_behavior = "stop" and a persistent
+    request, so an interrupted instance is stopped (EBS + Elastic IP + instance
+    ID all preserved) and automatically restarted by AWS when capacity returns,
+    rather than being terminated.
+
+    Caveat: sessions are in-memory only, so an interruption drops in-flight
+    WebSocket streams. Flip to false once the On-Demand quota increase lands.
+  EOT
+  type        = bool
+  default     = true
+}
+
+variable "subnet_index" {
+  description = "Index into the default VPC's subnets, i.e. which AZ to launch in. Spot placement score for this family is 3/10 across all Mumbai AZs, so a capacity failure may need a different index."
+  type        = number
+  default     = 0
+}
+
 variable "aws_max_retries" {
   description = "Provider retry budget. Kept low so an instance-capacity error fails fast instead of retrying for ~50 minutes."
   type        = number

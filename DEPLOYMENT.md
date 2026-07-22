@@ -52,7 +52,7 @@ accordingly — unlisted models still load lazily on first request.
 
 | Resource | Notes |
 |---|---|
-| EC2 `c7i.2xlarge` + Elastic IP | Ubuntu 24.04, IMDSv2 required, encrypted gp3 root |
+| EC2 `c7i.2xlarge` + Elastic IP | Ubuntu 24.04, IMDSv2 required, encrypted gp3 root. **Spot** by default — see below |
 | Security group | 80/443 world, 22 per `ssh_allowed_cidr` |
 | S3 artifact bucket | Private, versioned, SSE-AES256; holds `app.tar.gz` |
 | IAM role + profile | S3 artifact read, SSM Session Manager, CloudWatch agent |
@@ -112,7 +112,32 @@ PortAudio.
 **Recommended follow-up:** fix the pin in `requirements.txt` upstream. Until
 then the deploy file is the source of truth for the running service.
 
-### 2. The instance pulls code from S3, not from git
+### 2. The instance runs on Spot capacity (`use_spot = true`)
+
+`ap-south-1` **On-Demand** Standard vCPU is exhausted: the quota is 16 and 18 are
+already in use across other projects, so the account is over its own limit and
+no On-Demand instance of any size will launch. **Spot is a separate quota
+bucket** (`L-34B43A08` = 32, only 2 in use), so that is where the capacity is.
+It also happens to cost ~64% less ($0.129/hr vs $0.357/hr).
+
+The instance uses `spot_instance_type = "persistent"` with
+`instance_interruption_behavior = "stop"`, so an interruption **stops** the box —
+preserving the EBS volume, the Elastic IP association and the instance ID — and
+AWS restarts it automatically when capacity returns.
+
+**Caveat:** sessions live entirely in memory, so an interruption drops in-flight
+WebSocket streams. Spot interruption rate for this family is 5–10%.
+
+Once an On-Demand quota increase lands, flip to On-Demand with no other change:
+
+```bash
+terraform apply -var="use_spot=false" -var="artifact_path=/tmp/app.tar.gz"
+```
+
+Spot placement score is 3/10 across all Mumbai AZs, so a launch may occasionally
+fail on capacity — retry with a different `subnet_index` (0/1/2).
+
+### 3. The instance pulls code from S3, not from git
 
 The source repo is **private**, and the deploy account has `push` but not
 `admin` rights — so it cannot register a deploy key (`POST /repos/.../keys`
@@ -153,6 +178,20 @@ curl -X POST "https://speechtotext.chatbucket.chat/transcribe?model=english" -F 
 
 The browser demo at `/` needs HTTPS — `getUserMedia` only works in a secure
 context, which is why Caddy/Let's Encrypt is mandatory rather than optional.
+
+### Client note: `eof` does not produce a `final` on live streams
+
+`scheduler.py` only runs `_finalize()` for `mode == "file"` sessions
+(`scheduler.py:329-331`). A **live** WebSocket session that sends the text frame
+`"eof"` therefore never receives a `final` or `eof` event — a client that blocks
+waiting for one will hang. Live sessions get their `final` events from
+**endpoint detection** instead (2.4 s silence, or 1.4 s after speech), which
+works naturally for a real microphone because it keeps sending silence.
+
+If you are feeding a live session from a *file*, append ~2 s of silence to
+trigger the endpoint, or use `POST /transcribe`, which finalizes properly. The
+bundled browser demo sidesteps this by sending `eof` and immediately closing
+(`server.py:498`).
 
 ## Tuning
 

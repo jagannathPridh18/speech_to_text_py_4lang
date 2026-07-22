@@ -243,10 +243,24 @@ resource "aws_cloudwatch_log_group" "caddy" {
 resource "aws_instance" "this" {
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.instance_type
-  subnet_id              = data.aws_subnets.default.ids[0]
+  subnet_id              = data.aws_subnets.default.ids[var.subnet_index]
   vpc_security_group_ids = [aws_security_group.this.id]
   key_name               = aws_key_pair.this.key_name
   iam_instance_profile   = aws_iam_instance_profile.this.name
+
+  # Spot capacity: see var.use_spot for why. "stop" + "persistent" means an
+  # interruption stops the box (preserving EBS, the Elastic IP association and
+  # the instance ID) and AWS restarts it when capacity frees up.
+  dynamic "instance_market_options" {
+    for_each = var.use_spot ? [1] : []
+    content {
+      market_type = "spot"
+      spot_options {
+        spot_instance_type             = "persistent"
+        instance_interruption_behavior = "stop"
+      }
+    }
+  }
 
   # The artifact must exist in S3 before the instance boots and tries to pull it.
   depends_on = [aws_s3_object.app]
