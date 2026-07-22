@@ -52,7 +52,7 @@ accordingly — unlisted models still load lazily on first request.
 
 | Resource | Notes |
 |---|---|
-| EC2 `c7i.2xlarge` + Elastic IP | Ubuntu 24.04, IMDSv2 required, encrypted gp3 root. **Spot** by default — see below |
+| EC2 `c7i.2xlarge` + Elastic IP | Ubuntu 24.04, IMDSv2 required, encrypted gp3 root. On-Demand (see `use_spot`) |
 | Security group | 80/443 world, 22 per `ssh_allowed_cidr` |
 | S3 artifact bucket | Private, versioned, SSE-AES256; holds `app.tar.gz` |
 | IAM role + profile | S3 artifact read, SSM Session Manager, CloudWatch agent |
@@ -94,7 +94,7 @@ must import with no audio device and no `sounddevice` installed.
 
 ---
 
-## Two deviations from the usual pattern, and why
+## Three deviations from the usual pattern, and why
 
 ### 1. Dependencies come from `deploy/requirements-deploy.txt`, not `requirements.txt`
 
@@ -112,30 +112,37 @@ PortAudio.
 **Recommended follow-up:** fix the pin in `requirements.txt` upstream. Until
 then the deploy file is the source of truth for the running service.
 
-### 2. The instance runs on Spot capacity (`use_spot = true`)
+### 2. On-Demand vs Spot capacity (`use_spot`, default `false`)
 
-`ap-south-1` **On-Demand** Standard vCPU is exhausted: the quota is 16 and 18 are
-already in use across other projects, so the account is over its own limit and
-no On-Demand instance of any size will launch. **Spot is a separate quota
-bucket** (`L-34B43A08` = 32, only 2 in use), so that is where the capacity is.
-It also happens to cost ~64% less ($0.129/hr vs $0.357/hr).
+`ap-south-1` **On-Demand** Standard vCPU is tight: the quota is 16, and the
+account was at 18 in use across other projects — over its own limit, so no
+On-Demand instance of any size would launch. The service was initially brought
+up on **Spot**, which is a *separate* quota bucket (`L-34B43A08` = 32) and
+~64% cheaper ($0.129/hr vs $0.357/hr).
 
-The instance uses `spot_instance_type = "persistent"` with
-`instance_interruption_behavior = "stop"`, so an interruption **stops** the box —
-preserving the EBS volume, the Elastic IP association and the instance ID — and
-AWS restarts it automatically when capacity returns.
+It now runs **On-Demand**: capacity was freed by stopping the idle
+`visiting-card-scanner` (t3.2xlarge, 8 vCPU), taking usage from 18 back under
+the quota. Spot was not acceptable long-term because sessions live entirely in
+memory, so an interruption (5-10% for this family) drops every in-flight
+WebSocket stream.
 
-**Caveat:** sessions live entirely in memory, so an interruption drops in-flight
-WebSocket streams. Spot interruption rate for this family is 5–10%.
+To fall back to Spot if On-Demand capacity disappears again, set
+`use_spot = true`. Spot mode uses a persistent request with
+`instance_interruption_behavior = "stop"`, so an interruption stops the box —
+preserving EBS, the Elastic IP association and the instance ID — and AWS
+restarts it when capacity returns.
 
-Once an On-Demand quota increase lands, flip to On-Demand with no other change:
+**Toggling `use_spot` on an existing instance produces NO Terraform diff.** AWS
+has no API to convert a running instance between Spot and On-Demand, and the
+provider does not detect the change, so a plain `apply` silently leaves the
+instance as-is. Force the replacement explicitly:
 
 ```bash
-terraform apply -var="use_spot=false" -var="artifact_path=/tmp/app.tar.gz"
+terraform apply -replace=aws_instance.this -var="use_spot=false"   -var="artifact_path=/tmp/app.tar.gz"
 ```
 
-Spot placement score is 3/10 across all Mumbai AZs, so a launch may occasionally
-fail on capacity — retry with a different `subnet_index` (0/1/2).
+Spot placement score is 3/10 across all Mumbai AZs, so a Spot launch may
+occasionally fail on capacity — retry with a different `subnet_index` (0/1/2).
 
 ### 3. The instance pulls code from S3, not from git
 

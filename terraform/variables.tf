@@ -108,20 +108,26 @@ variable "use_spot" {
   description = <<-EOT
     Launch on Spot capacity instead of On-Demand.
 
-    Needed today because ap-south-1 On-Demand Standard vCPU is exhausted
-    (quota 16, 18 already in use), while the Spot bucket is a SEPARATE quota
-    (L-34B43A08 = 32, only 2 used). Spot also runs ~64% cheaper.
+    Now false: the service runs On-Demand for stability. Sessions live entirely
+    in memory, so a Spot interruption drops every in-flight WebSocket stream —
+    unacceptable for live streaming. Capacity was freed by stopping the idle
+    visiting-card-scanner (t3.2xlarge, 8 vCPU), which brought ap-south-1
+    On-Demand Standard vCPU usage from 18 back under the quota of 16.
 
-    Paired with instance_interruption_behavior = "stop" and a persistent
-    request, so an interrupted instance is stopped (EBS + Elastic IP + instance
-    ID all preserved) and automatically restarted by AWS when capacity returns,
-    rather than being terminated.
+    Set to true to fall back to Spot (~64% cheaper: $0.129/hr vs $0.357/hr) if
+    On-Demand capacity is unavailable again. Spot is a SEPARATE quota bucket
+    (L-34B43A08 = 32) from On-Demand (L-1216C47A = 16), which is why it was
+    available when On-Demand was exhausted. Spot mode pairs a persistent
+    request with instance_interruption_behavior = "stop", so an interruption
+    stops rather than terminates the box, preserving EBS/EIP/instance ID.
 
-    Caveat: sessions are in-memory only, so an interruption drops in-flight
-    WebSocket streams. Flip to false once the On-Demand quota increase lands.
+    NOTE: toggling this on an existing instance produces NO Terraform diff —
+    AWS cannot convert a running instance between Spot and On-Demand, and the
+    provider does not detect the change. Force it explicitly:
+      terraform apply -replace=aws_instance.this -var="use_spot=false"
   EOT
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "subnet_index" {
