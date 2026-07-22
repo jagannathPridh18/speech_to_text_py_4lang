@@ -1,0 +1,7 @@
+# Serving layer (server.py + scheduler.py) — on top of requirements.txt
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+prometheus-client>=0.20
+soundfile>=0.12          # decode uploaded audio for /transcribe
+scipy>=1.10              # resample non-16 kHz uploads

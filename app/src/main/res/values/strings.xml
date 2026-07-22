@@ -1,0 +1,11 @@
+<resources>
+    <string name="app_name">On-device ASR</string>
+    <string name="hint"> click button and speak
+    </string>
+    <string name="start">Start</string>
+    <string name="stop">Stop</string>
+        <string name="record">Record</string>
+        <string name="stop_recording">Stop</string>
+
+        <!-- <string name="app_name">Pramiteeh ASR</string> -->
+</resources>

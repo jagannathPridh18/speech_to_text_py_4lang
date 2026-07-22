@@ -1,0 +1,14 @@
+[project]
+name = "speech-to-text-python-4-lang"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "fastapi>=0.110",
+    "prometheus-client>=0.20",
+    "python-multipart>=0.0.9",
+    "scipy>=1.10",
+    "soundfile>=0.12",
+    "uvicorn[standard]>=0.29",
+]
